@@ -132,9 +132,9 @@ export async function syncSolicitudesDeCompra({
                 colValuesObj["text_mm7xn7jy"] = String(configCodigo);
             }
 
-            // CANTIDAD A COMPRAR (numeric_mm7xdfcn)
+            // CANTIDAD REQUERIDA (numeric_mm7xthfb) — Cantidad a comprar (numeric_mm7xdfcn) la llena Almacén
             if (mat.cantTotal !== undefined && mat.cantTotal !== null) {
-                colValuesObj["numeric_mm7xdfcn"] = Number(mat.cantTotal);
+                colValuesObj["numeric_mm7xthfb"] = Number(mat.cantTotal);
             }
 
             // PROVEEDOR
