@@ -13,6 +13,7 @@ export async function syncSolicitudesDeCompra({
     fetchMonday,
     orderId,
     orderName,
+    cliente,
     producto,
     configNombre,
     configCodigo,
@@ -29,7 +30,14 @@ export async function syncSolicitudesDeCompra({
     const boardRes = await fetchMonday(boardQuery);
     const existingGroups = boardRes.data?.boards?.[0]?.groups || [];
 
-    const targetGroupTitle = `OF: ${orderName} (${producto || 'EQUIPO'})`;
+    const cleanCliente = (cliente || "")
+        .trim()
+        .replace(new RegExp(`^${String(orderName || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[-|:]?\\s*`, 'i'), '')
+        .trim();
+
+    const targetGroupTitle = (cleanCliente
+        ? `OF: ${orderName} - ${cleanCliente} (${producto || 'EQUIPO'})`
+        : `OF: ${orderName} (${producto || 'EQUIPO'})`).slice(0, 250);
     let targetGroupId = existingGroups.find(g => g.title?.trim().toLowerCase() === targetGroupTitle.toLowerCase())?.id;
     const existingItemNames = new Set();
 

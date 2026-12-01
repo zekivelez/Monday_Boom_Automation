@@ -270,6 +270,23 @@ export default async function handler(req, res) {
         // Datos de la orden (priorizando columnas del tablero 18434500734)
         const orderFolio = findCol("text_mm86c6s1", "id orden")?.text || (generadorItem.name.match(/OF[0-9A-Za-z_-]+/i)?.[0]);
         const orderName = orderFolio || generadorItem.name || `Orden #${pulseId}`;
+        const colCliente = findCol("board_relation_mm7xyyeq", "clientes") || findCol("board_relation_mm864h7h", "clientes");
+        const clienteRelacion = extractColText(colCliente);
+        const itemElementoNombre = (generadorItem.name || "").trim();
+
+        let clienteNombre = "";
+        if (itemElementoNombre && normalizeStr(itemElementoNombre) !== normalizeStr(orderName)) {
+            clienteNombre = itemElementoNombre;
+            if (clienteRelacion && !normalizeStr(itemElementoNombre).includes(normalizeStr(clienteRelacion))) {
+                clienteNombre = `${itemElementoNombre} - ${clienteRelacion}`;
+            }
+        } else if (clienteRelacion) {
+            clienteNombre = clienteRelacion;
+        }
+        clienteNombre = clienteNombre.replace(new RegExp(`^${orderName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[-|:]?\\s*`, 'i'), '').trim();
+
+        const orderDisplay = clienteNombre ? `${orderName} - ${clienteNombre}` : orderName;
+
         const colCantidad = findCol("numeric_mm7yb4e", "cantidad de unidades") || findCol("numeric_mm86z5h6", "cantidad") || findCol("numeric_mm7m4t8r", "cantidad");
         const colProducto = findCol("text_mm86hsh9", "codigo de producto") || findCol("dropdown_mm7mhnmc", "producto");
         const colConfigText = findCol("text_mm864yeg", "codigo de configuracion") || findCol("text_mm7q5s7x", "codigo de configuracion");
@@ -325,7 +342,7 @@ export default async function handler(req, res) {
         // =========================================================================
         console.log("[Paso 7]: Generando Lista de Compras en PDF...");
         const pdfBytes = await generateComprasReportPdf({
-            orderName,
+            orderName: orderDisplay,
             producto: productoSeleccionado,
             configNombre: configNombreVisible,
             configCodigo: configCodigoTecnico,
@@ -349,7 +366,7 @@ export default async function handler(req, res) {
         let excelSubido = false;
         try {
             const excelBuffer = await generateComprasReportExcel({
-                orderName,
+                orderName: orderDisplay,
                 producto: productoSeleccionado,
                 configNombre: configNombreVisible,
                 configCodigo: configCodigoTecnico,
@@ -381,6 +398,7 @@ export default async function handler(req, res) {
             fetchMonday,
             orderId: pulseId,
             orderName,
+            cliente: clienteNombre,
             producto: productoSeleccionado,
             configNombre: configNombreVisible,
             configCodigo: configCodigoTecnico,
