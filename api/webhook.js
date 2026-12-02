@@ -15,8 +15,10 @@ import { generateComprasReportExcel } from '../services/excelService.js';
 import { syncSolicitudesDeCompra } from '../services/comprasService.js';
 import ordenCompraHandler from './orden-compra.js';
 import listaAlmacenHandler from './lista-almacen.js';
+import enviarListaSalidaHandler from './enviar-lista-salida.js';
 import { BOARD_ORDENES_DE_COMPRA, COLUMN_STATUS_OC } from '../services/ordenCompraService.js';
 import { COLUMN_STATUS_ALMACEN } from '../services/listaAlmacenService.js';
+import { COLUMN_STATUS_ENVIAR_SALIDA } from '../services/enviarSalidaService.js';
 
 // Mapeo automático de nombres descriptivos a códigos de configuración técnica
 const CONFIG_ALIASES = {
@@ -96,6 +98,12 @@ export default async function handler(req, res) {
     if (event?.columnId === COLUMN_STATUS_ALMACEN || normStatus.includes("almacen") || colTitle.includes("almacen")) {
         console.log(`[Webhook Compras]: Evento detectado para Lista de Almacén, delegando a lista-almacen...`);
         return await listaAlmacenHandler(req, res);
+    }
+
+    // Delegación automática: si el evento viene de ENVIAR LISTAS SALIDAS (color_mm9nr705)
+    if (event?.columnId === COLUMN_STATUS_ENVIAR_SALIDA || normStatus === "enviar lista" || colTitle.includes("enviar listas salidas")) {
+        console.log(`[Webhook Compras]: Evento detectado para Enviar Lista Salida, delegando a enviar-lista-salida...`);
+        return await enviarListaSalidaHandler(req, res);
     }
 
     // Protección estricta: Si el evento es de "GENERAR OF", ignorar inmediatamente en compras

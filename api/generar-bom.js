@@ -7,8 +7,10 @@ import { generateBomFabricacionPdf } from '../services/pdfService.js';
 import webhookComprasHandler from './webhook.js';
 import listaAlmacenHandler from './lista-almacen.js';
 import ordenCompraHandler from './orden-compra.js';
+import enviarListaSalidaHandler from './enviar-lista-salida.js';
 import { COLUMN_STATUS_ALMACEN } from '../services/listaAlmacenService.js';
 import { BOARD_ORDENES_DE_COMPRA, COLUMN_STATUS_OC } from '../services/ordenCompraService.js';
+import { COLUMN_STATUS_ENVIAR_SALIDA } from '../services/enviarSalidaService.js';
 
 export default async function handler(req, res) {
     console.log("--> [ENDPOINT GENERAR-BOM]:", req.method, JSON.stringify({ body: req.body, query: req.query }));
@@ -53,6 +55,12 @@ export default async function handler(req, res) {
     if (event?.columnId === COLUMN_STATUS_ALMACEN) {
         console.log(`[Generar BOM]: Evento detectado para Lista de Almacén (columna ${COLUMN_STATUS_ALMACEN}), delegando a lista-almacen...`);
         return await listaAlmacenHandler(req, res);
+    }
+
+    // Delegación automática: si el evento viene de ENVIAR LISTAS SALIDAS color_mm9nr705
+    if (event?.columnId === COLUMN_STATUS_ENVIAR_SALIDA) {
+        console.log(`[Generar BOM]: Evento detectado para Enviar Lista Salida (columna ${COLUMN_STATUS_ENVIAR_SALIDA}), delegando a enviar-lista-salida...`);
+        return await enviarListaSalidaHandler(req, res);
     }
 
     console.log(`[Webhook Generar BOM]: Recibido para pulseId: ${pulseId}`);

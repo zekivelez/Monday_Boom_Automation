@@ -4,9 +4,11 @@ import webhookComprasHandler from './webhook.js';
 import generarBomHandler from './generar-bom.js';
 import ordenCompraHandler from './orden-compra.js';
 import listaAlmacenHandler from './lista-almacen.js';
+import enviarListaSalidaHandler from './enviar-lista-salida.js';
 import { normalizeStr } from '../services/mondayClient.js';
 import { BOARD_ORDENES_DE_COMPRA, COLUMN_STATUS_OC } from '../services/ordenCompraService.js';
 import { COLUMN_STATUS_ALMACEN } from '../services/listaAlmacenService.js';
+import { COLUMN_STATUS_ENVIAR_SALIDA } from '../services/enviarSalidaService.js';
 
 export default async function handler(req, res) {
     // 1. Handshake de Monday (Challenge)
@@ -64,7 +66,18 @@ export default async function handler(req, res) {
         return await ordenCompraHandler(req, res);
     }
 
-    // 3. Si el evento corresponde a "GENERAR LISTA ALMACEN" (Columna color_mm8zwkgh)
+    // 3. Si el evento corresponde a "ENVIAR LISTAS SALIDAS" (Columna color_mm9nr705 -> poblar tablero 18441666349)
+    if (
+        colId === COLUMN_STATUS_ENVIAR_SALIDA ||
+        colTitle.includes("enviar listas salidas") ||
+        statusText === "enviar lista" ||
+        req.query?.tipo === 'salida'
+    ) {
+        console.log("[Router]: Petición detectada para ENVIAR LISTA A GESTIÓN DE SALIDA (18441666349).");
+        return await enviarListaSalidaHandler(req, res);
+    }
+
+    // 4. Si el evento corresponde a "GENERAR LISTA ALMACEN" (Columna color_mm8zwkgh -> PDF por Submódulo)
     if (
         colId === COLUMN_STATUS_ALMACEN ||
         colTitle.includes("almacen") ||
@@ -76,25 +89,25 @@ export default async function handler(req, res) {
         return await listaAlmacenHandler(req, res);
     }
 
-    // 4. Si el evento corresponde a "GENERAR LISTA" (Lista de Compras)
+    // 5. Si el evento corresponde a "GENERAR LISTA" (Lista de Compras)
     if (
         colId === 'color_mm8bdx4x' || 
-        (colTitle.includes("lista") && !colTitle.includes("almacen")) || 
-        (statusText.includes("lista") && !statusText.includes("almacen")) || 
+        (colTitle.includes("lista") && !colTitle.includes("almacen") && !colTitle.includes("salida")) || 
+        (statusText.includes("generar lista") && !statusText.includes("almacen")) || 
         req.query?.tipo === 'compras'
     ) {
         console.log("[Router]: Petición detectada para LISTA DE COMPRAS (GENERAR LISTA).");
         return await webhookComprasHandler(req, res);
     }
 
-    // 5. Si el evento corresponde a "GENERAR OF" (BOM de Fabricación para taller)
+    // 6. Si el evento corresponde a "GENERAR OF" (BOM de Fabricación para taller)
     if (
         colTitle.includes("of") || 
         colTitle.includes("fabricacion") || 
         statusText.includes("of") || 
         statusText.includes("generar of") || 
         req.query?.tipo === 'bom' ||
-        (event?.pulseId && colId && colId !== 'color_mm8bdx4x' && colId !== COLUMN_STATUS_OC && colId !== COLUMN_STATUS_ALMACEN)
+        (event?.pulseId && colId && colId !== 'color_mm8bdx4x' && colId !== COLUMN_STATUS_OC && colId !== COLUMN_STATUS_ALMACEN && colId !== COLUMN_STATUS_ENVIAR_SALIDA)
     ) {
         console.log("[Router]: Petición detectada para BOM DE FABRICACIÓN (GENERAR OF).");
         return await generarBomHandler(req, res);
