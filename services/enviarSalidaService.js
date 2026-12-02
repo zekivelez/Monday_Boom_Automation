@@ -392,6 +392,7 @@ export async function explodeOrdenParaGestionSalida({ fetchMonday, pulseId }) {
                 ordenPaquete: linea.ordenPaquete,
                 moduloPaquete: linea.paqueteCategoria,
                 submodulosSet: new Set(linea.submoduloNombre ? [linea.submoduloNombre] : []),
+                articuloId: linea.articuloId ? String(linea.articuloId) : null,
                 sku,
                 nombre: nombreArticulo,
                 familia,
@@ -407,6 +408,7 @@ export async function explodeOrdenParaGestionSalida({ fetchMonday, pulseId }) {
             ordenPaquete: item.ordenPaquete,
             moduloPaquete: item.moduloPaquete,
             submodulo: Array.from(item.submodulosSet).join(" | "),
+            articuloId: item.articuloId,
             sku: item.sku,
             nombre: item.nombre,
             familia: item.familia,
@@ -461,7 +463,28 @@ export async function syncPartidasEnTableroSalida({ fetchMonday, orden, partidas
             return matcherFn(normalizeStr(col.title || ""), col);
         }) || null;
 
+    // Detectar columnas Conectar Tableros (board_relation) hacia ARTICULOS (18432236328) y ORDENES DE FABRICACION (18434500734)
+    const relCols = columns.filter((col) => col.type === "board_relation" || col.type === "board-relation");
+    const relArticulosCol =
+        relCols.find((c) => String(c.settings_str || "").includes(BOARD_ARTICULOS)) ||
+        relCols.find((c) => normalizeStr(c.title || "").includes("articulo")) ||
+        null;
+
+    const relOrdenesCol =
+        relCols.find((c) => String(c.settings_str || "").includes(BOARD_ORDENES_FABRICACION)) ||
+        relCols.find((c) => {
+            const t = normalizeStr(c.title || "");
+            return t.includes("orden") || t.includes("fabricacion") || t === "of";
+        }) ||
+        null;
+
+    console.log(
+        `[Enviar Salida]: Columnas relación detectadas -> ARTICULOS="${relArticulosCol?.id || 'N/A'}", OF="${relOrdenesCol?.id || 'N/A'}"`
+    );
+
     const colMap = {
+        relArticulos: relArticulosCol,
+        relOrdenFabricacion: relOrdenesCol,
         sku: findCol((t) => t === "sku" || t.includes("sku") || t.includes("clave")),
         ordenFabricacion: findCol((t) => (t.includes("orden") && t.includes("fabricacion")) || t === "of" || t === "orden"),
         modulo: findCol((t) => (t.includes("modulo") || t.includes("paquete")) && !t.includes("submodulo")),
@@ -514,8 +537,10 @@ export async function syncPartidasEnTableroSalida({ fetchMonday, orden, partidas
         grupoNuevo = true;
     }
 
-    // Si el grupo ya existía, leer sus ítems actuales para evitar duplicar filas
-    const clavesExistentes = new Set();
+    // Si el grupo ya existía, leer sus ítems actuales para evitar duplicar filas y reparar vínculos vacíos si los hubiera
+    const existentesMap = new Map();
+    const skuColRead = columns.find((col) => normalizeStr(col.title || "") === "sku" || normalizeStr(col.title || "").includes("sku"));
+
     if (!grupoNuevo && groupId) {
         const existQuery = `query ($boardId: [ID!], $groupId: [String!]) {
             boards(ids: $boardId) {
@@ -524,7 +549,14 @@ export async function syncPartidasEnTableroSalida({ fetchMonday, orden, partidas
                         items {
                             id
                             name
-                            column_values { id text value }
+                            column_values {
+                                id
+                                text
+                                value
+                                type
+                                ... on MirrorValue { display_value }
+                                ... on BoardRelationValue { display_value linked_item_ids }
+                            }
                         }
                     }
                 }
@@ -538,23 +570,52 @@ export async function syncPartidasEnTableroSalida({ fetchMonday, orden, partidas
         for (const it of existItems) {
             const cols = it.column_values || [];
             const modVal = colMap.modulo ? extractColText(cols.find((c) => c.id === colMap.modulo.id)) : "";
-            const skuVal = colMap.sku ? extractColText(cols.find((c) => c.id === colMap.sku.id)) : "";
-            const skuKey = skuVal && skuVal !== "S/SKU" ? skuVal.trim() : normalizeStr(it.name);
-            clavesExistentes.add(`${normalizeStr(modVal)}__${skuKey}`);
+            const skuVal = skuColRead ? extractColText(cols.find((c) => c.id === skuColRead.id)) : "";
+            const nameKey = `${normalizeStr(modVal)}__${normalizeStr(it.name)}`;
+            existentesMap.set(nameKey, { id: it.id, cols });
+            if (skuVal && skuVal !== "S/SKU") {
+                existentesMap.set(`${normalizeStr(modVal)}__${skuVal.trim()}`, { id: it.id, cols });
+            }
         }
     }
 
-    const partidasPorInsertar = partidas.filter((p) => {
-        const skuKey = p.sku && p.sku !== "S/SKU" ? p.sku.trim() : normalizeStr(p.nombre);
-        return !clavesExistentes.has(`${normalizeStr(p.moduloPaquete)}__${skuKey}`);
-    });
+    const partidasPorInsertar = [];
+    const partidasPorVincular = [];
+
+    for (const p of partidas) {
+        const skuKey = p.sku && p.sku !== "S/SKU" ? `${normalizeStr(p.moduloPaquete)}__${p.sku.trim()}` : null;
+        const nameKey = `${normalizeStr(p.moduloPaquete)}__${normalizeStr(p.nombre)}`;
+        const existente = (skuKey && existentesMap.get(skuKey)) || existentesMap.get(nameKey) || null;
+
+        if (!existente) {
+            partidasPorInsertar.push(p);
+        } else {
+            // Revisar si a la fila existente le faltaba conectar el Artículo o la Orden de Fabricación
+            const relArtActual = colMap.relArticulos ? existente.cols.find((c) => c.id === colMap.relArticulos.id) : null;
+            const relOfActual = colMap.relOrdenFabricacion ? existente.cols.find((c) => c.id === colMap.relOrdenFabricacion.id) : null;
+            const faltaArt = Boolean(colMap.relArticulos && p.articuloId && getLinkedIds(relArtActual).length === 0);
+            const faltaOf = Boolean(colMap.relOrdenFabricacion && orden.id && getLinkedIds(relOfActual).length === 0);
+
+            if (faltaArt || faltaOf) {
+                partidasPorVincular.push({ itemId: existente.id, p });
+            }
+        }
+    }
 
     const setVal = (obj, colDef, val) => {
         if (!colDef || val === undefined || val === null || val === "") return;
-        if (colDef.type === "numbers" || colDef.type === "numeric") obj[colDef.id] = Number(val);
-        else if (colDef.type === "status" || colDef.type === "color") obj[colDef.id] = { label: String(val) };
-        else if (colDef.type === "long_text") obj[colDef.id] = { text: String(val) };
-        else obj[colDef.id] = String(val);
+        if (colDef.type === "board_relation" || colDef.type === "board-relation") {
+            const numId = Number(val);
+            if (!isNaN(numId) && numId > 0) obj[colDef.id] = { item_ids: [numId] };
+        } else if (colDef.type === "numbers" || colDef.type === "numeric") {
+            obj[colDef.id] = Number(val);
+        } else if (colDef.type === "status" || colDef.type === "color") {
+            obj[colDef.id] = { label: String(val) };
+        } else if (colDef.type === "long_text") {
+            obj[colDef.id] = { text: String(val) };
+        } else {
+            obj[colDef.id] = String(val);
+        }
     };
 
     const createItemMut = `mutation ($boardId: ID!, $groupId: String!, $itemName: String!, $columnValues: JSON!) {
@@ -566,15 +627,27 @@ export async function syncPartidasEnTableroSalida({ fetchMonday, orden, partidas
         ) { id }
     }`;
 
+    const updateItemMut = `mutation ($boardId: ID!, $itemId: ID!, $columnValues: JSON!) {
+        change_multiple_column_values(
+            board_id: $boardId,
+            item_id: $itemId,
+            column_values: $columnValues
+        ) { id }
+    }`;
+
     const creados = [];
+    const actualizados = [];
     const errores = [];
     const BATCH_SIZE = 6;
 
+    // A) Insertar filas nuevas con ARTICULOS (18432236328) y ORDENES DE FABRICACION (18434500734) ya conectados
     for (let i = 0; i < partidasPorInsertar.length; i += BATCH_SIZE) {
         const batch = partidasPorInsertar.slice(i, i + BATCH_SIZE);
         await Promise.all(
             batch.map(async (p) => {
                 const colValues = {};
+                if (p.articuloId) setVal(colValues, colMap.relArticulos, p.articuloId);
+                if (orden.id) setVal(colValues, colMap.relOrdenFabricacion, orden.id);
                 setVal(colValues, colMap.sku, p.sku);
                 setVal(colValues, colMap.ordenFabricacion, orden.folio);
                 setVal(colValues, colMap.modulo, p.moduloPaquete);
@@ -611,6 +684,35 @@ export async function syncPartidasEnTableroSalida({ fetchMonday, orden, partidas
         }
     }
 
+    // B) Reparar / conectar vínculos en filas existentes que aún no tenían ARTICULOS u OF vinculados
+    for (let i = 0; i < partidasPorVincular.length; i += BATCH_SIZE) {
+        const batch = partidasPorVincular.slice(i, i + BATCH_SIZE);
+        await Promise.all(
+            batch.map(async ({ itemId, p }) => {
+                const colValues = {};
+                if (p.articuloId) setVal(colValues, colMap.relArticulos, p.articuloId);
+                if (orden.id) setVal(colValues, colMap.relOrdenFabricacion, orden.id);
+
+                try {
+                    const resp = await safeMondayCall(fetchMonday, updateItemMut, {
+                        boardId: BOARD_GESTION_SALIDA,
+                        itemId: String(itemId),
+                        columnValues: JSON.stringify(colValues)
+                    });
+                    if (resp?.data?.change_multiple_column_values?.id) {
+                        actualizados.push(itemId);
+                    }
+                } catch (err) {
+                    errores.push({ itemId, error: err.message });
+                }
+            })
+        );
+
+        if (i + BATCH_SIZE < partidasPorVincular.length) {
+            await sleep(160);
+        }
+    }
+
     return {
         boardId: BOARD_GESTION_SALIDA,
         groupId,
@@ -619,6 +721,7 @@ export async function syncPartidasEnTableroSalida({ fetchMonday, orden, partidas
         totalBom: partidas.length,
         omitidasPorExistir: partidas.length - partidasPorInsertar.length,
         totalInsertadas: creados.length,
+        totalVinculadasEnExistentes: actualizados.length,
         totalErrores: errores.length
     };
 }
